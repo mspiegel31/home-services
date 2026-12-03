@@ -6,7 +6,6 @@ services:
     image: docker.io/searxng/searxng:${SEARXNG_VERSION:-latest}
     restart: unless-stopped
     environment:
-      SEARXNG_BASE_URL: "https://${SEARXNG_HOSTNAME:?Set SEARXNG_HOSTNAME in Portainer}"
       SEARXNG_SECRET: "${SEARXNG_SECRET:?Set SEARXNG_SECRET in Portainer}"
       SEARXNG_IMAGE_PROXY: "true"
       SEARXNG_METHOD: "GET"
@@ -22,7 +21,6 @@ services:
         condition: service_healthy
     networks:
       - internal
-      - cloudflare_tunnel
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/healthz"]
       interval: 30s
@@ -51,82 +49,7 @@ services:
     security_opt:
       - no-new-privileges:true
 
-  caddy:
-    container_name: searxng-agents-caddy
-    image: ghcr.io/mspiegel31/caddy-ratelimit:latest
-    restart: unless-stopped
-    environment:
-      SEARXNG_HOSTNAME: "${SEARXNG_HOSTNAME:?Set SEARXNG_HOSTNAME in Portainer}"
-      SEARXNG_API_HOSTNAME: "${SEARXNG_API_HOSTNAME:?Set SEARXNG_API_HOSTNAME in Portainer}"
-      SEARXNG_BASICAUTH: "${SEARXNG_BASICAUTH:?Set SEARXNG_BASICAUTH in Portainer as: <user> <bcrypt-hash>}"
-    configs:
-      - source: caddyfile
-        target: /etc/caddy/Caddyfile
-    volumes:
-      - caddy-data:/data
-      - caddy-config:/config
-    networks:
-      - cloudflare_tunnel
-      - internal
-    depends_on:
-      searxng:
-        condition: service_healthy
-    security_opt:
-      - no-new-privileges:true
-
 configs:
-  caddyfile:
-    content: |
-      {
-        auto_https off
-        admin off
-      }
-
-      # Human hostname — Cloudflare Access does the auth in front of this.
-      http://searxng.electricgarage.net {
-        log {
-          output stdout
-          format console
-        }
-        encode gzip zstd
-        reverse_proxy searxng-agents:8080
-      }
-
-      # Agent hostname — Basic auth, GET only, two endpoints only.
-      http://searxng-api.electricgarage.net {
-        log {
-          output stdout
-          format console
-        }
-        encode gzip zstd
-
-        rate_limit {
-          zone api_burst {
-            key static
-            events 30
-            window 10s
-          }
-          zone api_sustained {
-            key static
-            events 200
-            window 1m
-          }
-        }
-        @allowed {
-          method GET
-          path /search /config /healthz
-        }
-        handle @allowed {
-          basic_auth {
-            {$$SEARXNG_BASICAUTH}
-          }
-          reverse_proxy searxng-agents:8080
-        }
-        handle {
-          respond 404
-        }
-      }
-
   searxng_settings:
     content: |
       use_default_settings: true
@@ -206,10 +129,6 @@ configs:
 volumes:
   searxng-cache:
   valkey-data:
-  caddy-data:
-  caddy-config:
 
 networks:
-  cloudflare_tunnel:
-    external: true
   internal:
